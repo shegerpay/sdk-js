@@ -30,8 +30,10 @@ console.log('Strict verify:', strictResult.verified, strictResult.amount);
 // Example 3: Image verification (receipt screenshot)
 // =====================================================
 
-const imageBase64 = readFileSync('receipt.jpg').toString('base64');
-const imageResult = await client.verifyImage(imageBase64, { provider: 'cbe' });
+const imageResult = await client.verifyImage({
+  screenshot: new Blob([readFileSync('receipt.jpg')]),
+  provider: 'cbe',
+});
 console.log('Image verify:', imageResult.verified, imageResult.confidence);
 
 // =====================================================
@@ -51,7 +53,7 @@ console.log('Payment link:', link.url);
 // Example 5: List & delete payment links
 // =====================================================
 
-const links = await client.listPaymentLinks({ limit: 10 });
+const links = await client.listPaymentLinks();
 for (const l of links) {
   console.log(l.id, l.url, l.status);
 }
@@ -76,10 +78,11 @@ await client.deleteWebhook(webhook.id);
 // In your Express/Next.js webhook handler:
 // =====================================================
 
+// import { verifyWebhookSignature } from '@shegerpay/sdk';
 // import { IncomingMessage, ServerResponse } from 'http';
-// function webhookHandler(req: IncomingMessage, res: ServerResponse) {
+// async function webhookHandler(req: IncomingMessage, res: ServerResponse) {
 //   const rawPayload = /* read raw body as string */;
-//   const isValid = ShegerPay.verifyWebhookSignature(
+//   const isValid = await verifyWebhookSignature(
 //     rawPayload,
 //     req.headers['x-shegerpay-signature'] as string,
 //     'YOUR_WEBHOOK_SECRET'

@@ -21,7 +21,8 @@ export interface ShegerPayConfig {
 
 export interface VerifyParams {
   transactionId: string;
-  amount: number;
+  /** Expected amount in ETB. Omit for a lookup-only verification. */
+  amount?: number;
   provider?: 'cbe' | 'telebirr' | 'awash' | 'boa' | 'ebirr_kaafi' | 'ebirr_coop';
   merchantName?: string;
   senderAccount?: string;
@@ -289,8 +290,7 @@ export class ShegerPay {
     const { transactionId, amount, provider, merchantName, senderAccount } = params;
     
     if (!transactionId) throw new ValidationError('transactionId is required');
-    if (!amount) throw new ValidationError('amount is required');
-    
+
     const detectedProvider = provider || (
       transactionId.toLowerCase().includes('cs.bankofabyssinia.com/slip/?trx=')
         ? 'boa'
@@ -304,14 +304,18 @@ export class ShegerPay {
     return this.request<VerificationResult>('POST', '/api/v1/verify', {
       provider: detectedProvider,
       transaction_id: transactionId,
-      amount,
+      amount: amount ?? null,
       merchant_name: merchantName || 'ShegerPay Verification',
       sender_account: senderAccount
     });
   }
 
   /**
-   * Quick verification with auto-detected provider
+   * Quick verification with auto-detected provider.
+   *
+   * `transactionId` may be a typed reference OR a scanned-QR payload
+   * (CBE v2 URL, Telebirr/BOA/Dashen QR or link) — it's decoded server-side
+   * to the exact reference automatically.
    */
   async quickVerify(transactionId: string, amount: number, options: QuickVerifyOptions = {}): Promise<VerificationResult> {
     return this.request<VerificationResult>('POST', '/api/v1/quick-verify', {
@@ -323,7 +327,11 @@ export class ShegerPay {
   }
 
   /**
-   * Verify a receipt image or PDF using OCR.
+   * Verify from a receipt image/screenshot or PDF.
+   *
+   * Works for ANY supported bank — the backend reads the receipt's QR code
+   * (CBE, Telebirr, BOA…) or OCRs the reference and auto-detects the provider.
+   * Just pass the image; no need to know the bank or pre-extract the reference.
    */
   async verifyImage(params: {
     screenshot: Blob | File;
@@ -346,6 +354,24 @@ export class ShegerPay {
     if (params.senderAccount) form.append('sender_account', params.senderAccount);
 
     return this.request<VerificationResult>('POST', '/api/v1/verify-image', form);
+  }
+
+  /**
+   * List supported verification providers and their current status.
+   */
+  async getProviders(): Promise<Record<string, any>[]> {
+    return this.request<Record<string, any>[]>('GET', '/api/v1/providers');
+  }
+
+  /**
+   * Verification history for your account.
+   */
+  async getHistory(params: { limit?: number; offset?: number } = {}): Promise<Record<string, any>[]> {
+    const query = new URLSearchParams();
+    if (params.limit !== undefined) query.set('limit', String(params.limit));
+    if (params.offset !== undefined) query.set('offset', String(params.offset));
+    const qs = query.toString();
+    return this.request<Record<string, any>[]>('GET', `/api/v1/history${qs ? `?${qs}` : ''}`);
   }
 
   // ============================================
@@ -781,7 +807,7 @@ export class ShegerPay {
     
     const headers: Record<string, string> = {
       'X-API-Key': this.apiKey,
-      'User-Agent': 'ShegerPay-TypeScript-SDK/2.2.0'
+      'User-Agent': 'ShegerPay-TypeScript-SDK/2.2.1'
     };
 
     const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -850,51 +876,58 @@ export class ShegerPay {
 // ============================================
 
 /**
- * Verify webhook signature
+ * Compute an HMAC-SHA256 hex digest via WebCrypto.
+ * Available in every supported runtime: browsers and Node.js >= 18
+ * (enforced by the package "engines" field).
+ */
+async function hmacSha256Hex(secret: string, payload: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const signatureBuffer = await crypto.subtle.sign('HMAC', key, encoder.encode(payload));
+  return Array.from(new Uint8Array(signatureBuffer))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** Constant-time string comparison — never early-exits on a mismatched byte. */
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Verify webhook signature (X-ShegerPay-Signature: sha256=<hex>)
  */
 export async function verifyWebhookSignature(
   payload: string,
   signature: string,
   secret: string
 ): Promise<boolean> {
-  // Node.js environment
-  if (typeof require !== 'undefined') {
-    const crypto = require('crypto');
-    const expected = crypto
-      .createHmac('sha256', secret)
-      .update(payload)
-      .digest('hex');
-    return `sha256=${expected}` === signature;
-  }
-
-  // Browser with Web Crypto API
-  const encoder = new TextEncoder();
-  const keyData = encoder.encode(secret);
-  const data = encoder.encode(payload);
-
-  const key = await crypto.subtle.importKey(
-    'raw',
-    keyData,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-
-  const signatureBuffer = await crypto.subtle.sign('HMAC', key, data);
-  const expected = Array.from(new Uint8Array(signatureBuffer))
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-
-  return `sha256=${expected}` === signature;
+  if (!signature || !secret) return false;
+  const expected = await hmacSha256Hex(secret, payload);
+  const provided = signature.startsWith('sha256=') ? signature.slice(7) : signature;
+  return timingSafeEqual(expected, provided);
 }
 
 export interface RedirectSignatureParams {
-  checkoutSessionId: string;
-  orderId: string;
-  shortCode: string;
-  amount: number | string;
-  currency?: string;
   status?: string;
+  shortCode?: string;
+  short_code?: string;
+  transactionId?: string;
+  transaction_id?: string;
+  amountPaid?: number | string;
+  amount_paid?: number | string;
+  currency?: string;
 }
 
 /**
@@ -908,40 +941,23 @@ export async function verifyRedirectSignature(
   signature: string,
   secret: string
 ): Promise<boolean> {
-  const amount = typeof params.amount === 'number'
-    ? params.amount.toFixed(2)
-    : Number(params.amount).toFixed(2);
+  // MUST match the backend signer exactly:
+  //   status|short_code|transaction_id|amount_paid|currency
+  // amount_paid is taken verbatim from the redirect query param (the backend
+  // signs the same str(amount_paid) it appends) — do NOT reformat it.
+  const amountPaid = params.amountPaid ?? params.amount_paid ?? '';
   const payload = [
-    params.checkoutSessionId,
-    params.orderId,
-    params.shortCode,
-    amount,
-    params.currency || 'ETB',
-    params.status || 'paid',
+    params.status || '',
+    params.shortCode || params.short_code || '',
+    params.transactionId || params.transaction_id || '',
+    String(amountPaid),
+    params.currency || '',
   ].join('|');
 
-  if (typeof require !== 'undefined') {
-    const crypto = require('crypto');
-    const expected = crypto
-      .createHmac('sha256', secret)
-      .update(payload)
-      .digest('hex');
-    return expected === signature || `sha256=${expected}` === signature;
-  }
-
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const signatureBuffer = await crypto.subtle.sign('HMAC', key, encoder.encode(payload));
-  const expected = Array.from(new Uint8Array(signatureBuffer))
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-  return expected === signature || `sha256=${expected}` === signature;
+  if (!signature || !secret) return false;
+  const expected = await hmacSha256Hex(secret, payload);
+  const provided = signature.startsWith('sha256=') ? signature.slice(7) : signature;
+  return timingSafeEqual(expected, provided);
 }
 
 // ============================================

@@ -1,16 +1,24 @@
 {
   "name": "@shegerpay/sdk",
-  "version": "2.2.0",
-  "description": "Official TypeScript SDK for ShegerPay Payment Verification Gateway",
-  "main": "dist/shegerpay.js",
-  "module": "dist/shegerpay.js",
-  "types": "dist/shegerpay.d.ts",
+  "version": "2.2.1",
+  "description": "Official TypeScript/JavaScript SDK for the ShegerPay Payment Verification Gateway",
+  "main": "dist/cjs/shegerpay.js",
+  "module": "dist/esm/shegerpay.js",
+  "types": "dist/cjs/shegerpay.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/cjs/shegerpay.d.ts",
+      "import": "./dist/esm/shegerpay.js",
+      "require": "./dist/cjs/shegerpay.js"
+    }
+  },
+  "sideEffects": false,
   "files": [
     "dist",
     "README.md"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.cjs.json && tsc -p tsconfig.esm.json && node finalize-build.mjs",
     "prepublishOnly": "npm run build"
   },
   "repository": {
@@ -38,6 +46,6 @@
     "typescript": "^5.0.0"
   },
   "engines": {
-    "node": ">=16.0.0"
+    "node": ">=18.0.0"
   }
 }

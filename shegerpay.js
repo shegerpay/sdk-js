@@ -99,8 +99,10 @@ class ShegerPay {
     }
     
     /**
-     * Quick verification with auto-detected provider
-     * @param {string} transactionId - Bank transaction reference
+     * Quick verification with auto-detected provider.
+     * @param {string} transactionId - Bank transaction reference, OR a scanned-QR
+     *   payload (CBE v2 URL, Telebirr/BOA/Dashen QR or link) — decoded server-side
+     *   to the exact reference automatically.
      * @param {number} amount - Expected amount
      * @returns {Promise<Object>} Verification result
      */
@@ -119,7 +121,12 @@ class ShegerPay {
     }
 
     /**
-     * Verify a receipt image/PDF using OCR. Pass a browser File/Blob or Node.js FormData-compatible value.
+     * Verify from a receipt image/screenshot or PDF. Pass a browser File/Blob or
+     * Node.js FormData-compatible value as `screenshot`.
+     *
+     * Works for ANY supported bank — the backend reads the receipt's QR code
+     * (CBE, Telebirr, BOA…) or OCRs the reference and auto-detects the provider.
+     * Just pass the image; no need to know the bank or pre-extract the reference.
      */
     async verifyImage(params) {
         const { screenshot, amount, provider, merchantName, transactionId, phoneNumber, senderAccount } = params;
@@ -694,13 +701,14 @@ class ShegerPay {
      * @returns {Promise<Object>} Refund request
      */
     async createRefund(params) {
-        const { transactionId, amount, reason } = params;
+        const { transactionId, amount, reason, reasonDetails } = params;
         if (!transactionId) throw new ValidationError('transactionId is required');
-        
-        return this._request('POST', '/api/v1/refunds', {
+
+        return this._request('POST', '/api/v1/refunds/request', {
             transaction_id: transactionId,
-            amount,
-            reason
+            reason: reason || 'customer_request',
+            reason_details: reasonDetails,
+            partial_amount: amount
         }, true);
     }
     
@@ -711,7 +719,7 @@ class ShegerPay {
      */
     async listRefunds(status = null) {
         const params = status ? `?status=${status}` : '';
-        return this._request('GET', `/api/v1/refunds${params}`);
+        return this._request('GET', `/api/v1/refunds/${params}`);
     }
     
     // ============================================
@@ -825,7 +833,7 @@ class ShegerPay {
      * @returns {Promise<Object>} Setup data with QR code
      */
     async setup2FA() {
-        return this._request('POST', '/api/v1/two-factor/setup', {}, true);
+        return this._request('POST', '/api/v1/two-factor/enable', {}, true);
     }
     
     /**
@@ -839,13 +847,23 @@ class ShegerPay {
     }
     
     /**
-     * Verify 2FA code on login
-     * @param {string} code - TOTP code
-     * @returns {Promise<Object>} Verification result
+     * Validate 2FA code during login
+     * @param {string} code - 6-digit TOTP code or 8-character backup code
+     * @param {string} pendingToken - JWT pending token returned by the initial login step
+     * @param {Object} [options]
+     * @param {string} [options.deviceId] - Device identifier for trusted-device handling
+     * @param {boolean} [options.remember] - Remember this device
+     * @returns {Promise<Object>} Validation result
      */
-    async verify2FA(code) {
+    async verify2FA(code, pendingToken, { deviceId, remember = false } = {}) {
         if (!code) throw new ValidationError('code is required');
-        return this._request('POST', '/api/v1/two-factor/verify', { code }, true);
+        if (!pendingToken) throw new ValidationError('pendingToken is required');
+        return this._request('POST', '/api/v1/two-factor/validate', {
+            code,
+            pending_token: pendingToken,
+            device_id: deviceId,
+            remember
+        }, true);
     }
     
     /**
@@ -875,7 +893,7 @@ class ShegerPay {
      * @returns {Promise<Object>} Registration options
      */
     async getPasskeyRegistrationOptions() {
-        return this._request('POST', '/api/v1/passkeys/registration-options', {}, true);
+        return this._request('POST', '/api/v1/passkeys/register/options', {}, true);
     }
     
     /**
@@ -884,7 +902,8 @@ class ShegerPay {
      * @returns {Promise<Object>} Registration result
      */
     async registerPasskey(credential) {
-        return this._request('POST', '/api/v1/passkeys/register', { credential }, true);
+        // Backend expects the WebAuthn credential object as the request body itself.
+        return this._request('POST', '/api/v1/passkeys/register/verify', credential, true);
     }
     
     /**
@@ -892,7 +911,7 @@ class ShegerPay {
      * @returns {Promise<Object>} Authentication options
      */
     async getPasskeyAuthOptions() {
-        return this._request('POST', '/api/v1/passkeys/authentication-options', {}, true);
+        return this._request('POST', '/api/v1/passkeys/authenticate/options', {}, true);
     }
     
     /**
@@ -901,7 +920,8 @@ class ShegerPay {
      * @returns {Promise<Object>} Authentication result
      */
     async authenticateWithPasskey(credential) {
-        return this._request('POST', '/api/v1/passkeys/authenticate', { credential }, true);
+        // Backend expects the WebAuthn assertion object as the request body itself.
+        return this._request('POST', '/api/v1/passkeys/authenticate/verify', credential, true);
     }
     
     /**
@@ -909,7 +929,7 @@ class ShegerPay {
      * @returns {Promise<Array>} List of passkeys
      */
     async listPasskeys() {
-        return this._request('GET', '/api/v1/passkeys');
+        return this._request('GET', '/api/v1/passkeys/list');
     }
     
     /**
@@ -1045,7 +1065,7 @@ class ShegerPay {
         
         const headers = {
             'X-API-Key': this.apiKey,
-            'User-Agent': 'ShegerPay-JavaScript-SDK/2.2.0'
+            'User-Agent': 'ShegerPay-JavaScript-SDK/2.2.1'
         };
         
         const options = {
@@ -1112,42 +1132,53 @@ class ShegerPay {
 }
 
 /**
+ * Compute an HMAC-SHA256 hex digest. Uses WebCrypto (browsers, Node >= 18);
+ * falls back to node:crypto only where WebCrypto is unavailable.
+ */
+async function _hmacSha256Hex(secret, payload) {
+    const subtle = globalThis.crypto && globalThis.crypto.subtle;
+    if (subtle) {
+        const encoder = new TextEncoder();
+        const key = await subtle.importKey(
+            'raw',
+            encoder.encode(secret),
+            { name: 'HMAC', hash: 'SHA-256' },
+            false,
+            ['sign']
+        );
+        const signatureBuffer = await subtle.sign('HMAC', key, encoder.encode(payload));
+        return Array.from(new Uint8Array(signatureBuffer))
+            .map(b => b.toString(16).padStart(2, '0'))
+            .join('');
+    }
+    const nodeCrypto = await import('crypto');
+    return nodeCrypto.createHmac('sha256', secret).update(payload).digest('hex');
+}
+
+/** Constant-time string comparison — never early-exits on a mismatched byte. */
+function _timingSafeEqual(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) {
+        return false;
+    }
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) {
+        diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    }
+    return diff === 0;
+}
+
+/**
  * Verify webhook signature
  * @param {string} payload - Raw request body
  * @param {string} signature - X-ShegerPay-Signature header value
  * @param {string} secret - Your webhook secret
- * @returns {boolean} Whether signature is valid
+ * @returns {Promise<boolean>} Whether signature is valid
  */
 async function verifyWebhookSignature(payload, signature, secret) {
-    // For Node.js
-    if (typeof require !== 'undefined') {
-        const crypto = require('crypto');
-        const expected = crypto
-            .createHmac('sha256', secret)
-            .update(payload)
-            .digest('hex');
-        return `sha256=${expected}` === signature;
-    }
-    
-    // For browser with Web Crypto API
-    const encoder = new TextEncoder();
-    const keyData = encoder.encode(secret);
-    const data = encoder.encode(payload);
-    
-    const key = await crypto.subtle.importKey(
-        'raw',
-        keyData,
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign']
-    );
-    
-    const signatureBuffer = await crypto.subtle.sign('HMAC', key, data);
-    const expected = Array.from(new Uint8Array(signatureBuffer))
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('');
-    
-    return `sha256=${expected}` === signature;
+    if (!signature || !secret) return false;
+    const expected = await _hmacSha256Hex(secret, payload);
+    const provided = signature.startsWith('sha256=') ? signature.slice(7) : signature;
+    return _timingSafeEqual(expected, provided);
 }
 
 /**
@@ -1155,38 +1186,23 @@ async function verifyWebhookSignature(payload, signature, secret) {
  * Webhooks/order status remain the source of truth for fulfillment.
  */
 async function verifyRedirectSignature(params, signature, secret) {
-    const amount = Number(params.amount).toFixed(2);
+    // MUST match the backend signer exactly:
+    //   status|short_code|transaction_id|amount_paid|currency
+    // amount_paid is taken verbatim from the redirect query param (the backend
+    // signs the same str(amount_paid) it appends) — do NOT reformat it.
+    const amountPaid = params.amountPaid ?? params.amount_paid ?? '';
     const payload = [
-        params.checkoutSessionId,
-        params.orderId,
-        params.shortCode,
-        amount,
-        params.currency || 'ETB',
-        params.status || 'paid'
+        params.status || '',
+        params.shortCode || params.short_code || '',
+        params.transactionId || params.transaction_id || '',
+        String(amountPaid),
+        params.currency || ''
     ].join('|');
 
-    if (typeof require !== 'undefined') {
-        const crypto = require('crypto');
-        const expected = crypto
-            .createHmac('sha256', secret)
-            .update(payload)
-            .digest('hex');
-        return expected === signature || `sha256=${expected}` === signature;
-    }
-
-    const encoder = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode(secret),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign']
-    );
-    const signatureBuffer = await crypto.subtle.sign('HMAC', key, encoder.encode(payload));
-    const expected = Array.from(new Uint8Array(signatureBuffer))
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('');
-    return expected === signature || `sha256=${expected}` === signature;
+    if (!signature || !secret) return false;
+    const expected = await _hmacSha256Hex(secret, payload);
+    const provided = signature.startsWith('sha256=') ? signature.slice(7) : signature;
+    return _timingSafeEqual(expected, provided);
 }
 
 // Export for different module systems
