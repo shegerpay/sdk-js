@@ -23,7 +23,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/black12-ag/ShegerPay"
+    "url": "git+https://github.com/shegerpay/sdk-js.git"
   },
   "keywords": [
     "shegerpay",
@@ -38,9 +38,9 @@
   "author": "ShegerPay <support@shegerpay.com>",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/black12-ag/ShegerPay/issues"
+    "url": "https://github.com/shegerpay/sdk-js/issues"
   },
-  "homepage": "https://shegerpay.com",
+  "homepage": "https://github.com/shegerpay/sdk-js#readme",
   "devDependencies": {
     "@types/node": "^20.19.0",
     "typescript": "^5.0.0"
