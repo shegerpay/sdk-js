@@ -101,7 +101,7 @@ class ShegerPay {
     /**
      * Quick verification with auto-detected provider.
      * @param {string} transactionId - Bank transaction reference, OR a scanned-QR
-     *   payload (CBE v2 URL, Telebirr/BOA/Dashen QR or link) — decoded server-side
+     *   payload (CBE v2 URL, Telebirr/BOA QR or link) — decoded server-side
      *   to the exact reference automatically.
      * @param {number} amount - Expected amount
      * @returns {Promise<Object>} Verification result
@@ -293,7 +293,8 @@ class ShegerPay {
     }
     
     // ============================================
-    // 💳 PAYPAL / CREDIT CARD METHODS
+    // PAYPAL METHODS — not available: the API answers 404.
+    // Kept so existing code does not break.
     // ============================================
     
     /**
@@ -308,6 +309,7 @@ class ShegerPay {
      * @example
      * const order = await client.paypalCreateOrder({ amount: 100, currency: 'USD' });
      * console.log(order.id);  // Use this to capture payment
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalCreateOrder(params) {
         const { amount, currency, description, vaultOnApproval } = params;
@@ -334,6 +336,7 @@ class ShegerPay {
      * if (result.status === 'COMPLETED') {
      *     console.log('Payment successful!');
      * }
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalCaptureOrder(orderId) {
         if (!orderId) {
@@ -349,6 +352,7 @@ class ShegerPay {
      * Get order details by ID
      * @param {string} orderId - PayPal order ID
      * @returns {Promise<Object>} Order details
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalGetOrder(orderId) {
         return this._request('GET', `/api/v1/paypal/order/${orderId}`);
@@ -357,6 +361,7 @@ class ShegerPay {
     /**
      * Create a setup token to vault (save) a card without charging
      * @returns {Promise<Object>} Setup token for card vaulting
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalCreateSetupToken() {
         return this._request('POST', '/api/v1/paypal/vault/setup-token', {}, true);
@@ -365,6 +370,7 @@ class ShegerPay {
     /**
      * List all saved payment methods
      * @returns {Promise<Object>} List of saved cards/payment tokens
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalListSavedCards() {
         return this._request('GET', '/api/v1/paypal/vault/payment-tokens');
@@ -384,6 +390,7 @@ class ShegerPay {
      *     paymentTokenId: 'TOKEN_ID',
      *     amount: 50.00
      * });
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalChargeSavedCard(params) {
         const { paymentTokenId, amount, currency, description } = params;
@@ -407,6 +414,7 @@ class ShegerPay {
      * Delete a saved payment method
      * @param {string} tokenId - Payment token ID to delete
      * @returns {Promise<Object>} Deletion confirmation
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalDeleteSavedCard(tokenId) {
         return this._request('DELETE', `/api/v1/paypal/vault/payment-token/${tokenId}`);
@@ -426,6 +434,7 @@ class ShegerPay {
      *     planId: 'P-PLAN123',
      *     subscriberEmail: 'user@example.com'
      * });
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalCreateSubscription(params) {
         const { planId, subscriberEmail, subscriberName, customId } = params;
@@ -446,6 +455,7 @@ class ShegerPay {
      * Get subscription details
      * @param {string} subscriptionId - PayPal subscription ID
      * @returns {Promise<Object>} Subscription details
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalGetSubscription(subscriptionId) {
         return this._request('GET', `/api/v1/paypal/subscriptions/${subscriptionId}`);
@@ -456,6 +466,7 @@ class ShegerPay {
      * @param {string} subscriptionId - PayPal subscription ID
      * @param {string} [reason] - Cancellation reason
      * @returns {Promise<Object>} Cancellation confirmation
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalCancelSubscription(subscriptionId, reason = 'Customer requested') {
         return this._request('POST', `/api/v1/paypal/subscriptions/${subscriptionId}/cancel`, {
@@ -478,6 +489,7 @@ class ShegerPay {
      * 
      * // Partial refund
      * const refund = await client.paypalRefund({ captureId: 'CAPTURE_ID', amount: 25.00 });
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalRefund(params) {
         const { captureId, amount, currency, note } = params;
@@ -497,19 +509,23 @@ class ShegerPay {
     /**
      * Get PayPal service status
      * @returns {Promise<Object>} Service status, mode (sandbox/live), and feature availability
+     * @deprecated PayPal is not available; the API answers 404.
      */
     async paypalStatus() {
         return this._request('GET', '/api/v1/paypal/status');
     }
 
+    /** @deprecated PayPal is not available; the API answers 404. */
     async paypalGetWalletBalance() {
         return this._request('GET', '/api/v1/paypal/wallet/balance');
     }
 
+    /** @deprecated PayPal is not available; the API answers 404. */
     async paypalListWalletTransactions(limit = 50) {
         return this._request('GET', `/api/v1/paypal/wallet/transactions?limit=${limit}`);
     }
 
+    /** @deprecated PayPal is not available; the API answers 404. */
     async paypalRequestPayout(params) {
         const { amount, currency, recipientEmail, note } = params;
         if (!amount) throw new ValidationError('amount is required');
@@ -522,6 +538,7 @@ class ShegerPay {
         }, true);
     }
 
+    /** @deprecated PayPal is not available; the API answers 404. */
     async paypalListPayouts() {
         return this._request('GET', '/api/v1/paypal/payouts');
     }
@@ -671,6 +688,7 @@ class ShegerPay {
     /**
      * Get wallet balances
      * @returns {Promise<Object>} All currency balances
+     * @deprecated Calls the PayPal API, which is not available; the API answers 404.
      */
     async getWalletBalance() {
         return this.paypalGetWalletBalance();
@@ -685,7 +703,7 @@ class ShegerPay {
      * @returns {Promise<Object>} Conversion result
      */
     async convertCurrency(params) {
-        throw new ShegerPayError('Currency conversion is not part of the public SDK. Use PayPal wallet endpoints or contact support for assisted/private rails.', 400);
+        throw new ShegerPayError('Currency conversion is not part of the public SDK. Contact support for assisted/private rails.', 400);
     }
     
     // ============================================
@@ -767,6 +785,7 @@ class ShegerPay {
      * @param {string} [params.method] - Payout method
      * @param {string} [params.destinationId] - Saved destination ID
      * @returns {Promise<Object>} Payout request
+     * @deprecated Calls the PayPal API, which is not available; the API answers 404.
      */
     async requestPayout(params) {
         return this.paypalRequestPayout(params);
@@ -776,6 +795,7 @@ class ShegerPay {
      * List payouts
      * @param {string} [status] - Filter by status
      * @returns {Promise<Array>} List of payouts
+     * @deprecated Calls the PayPal API, which is not available; the API answers 404.
      */
     async listPayouts(status = null) {
         return this.paypalListPayouts();
@@ -1065,7 +1085,7 @@ class ShegerPay {
         
         const headers = {
             'X-API-Key': this.apiKey,
-            'User-Agent': 'ShegerPay-JavaScript-SDK/2.2.1'
+            'User-Agent': 'ShegerPay-JS/2.4.0'
         };
         
         const options = {
@@ -1168,14 +1188,23 @@ function _timingSafeEqual(a, b) {
 }
 
 /**
- * Verify webhook signature
+ * Verify webhook signature.
+ *
+ * Pass the X-ShegerPay-Signature-V2 header: it also covers the time, so an old
+ * message sent again is refused after 5 minutes. The older X-ShegerPay-Signature
+ * still works, without that protection.
  * @param {string} payload - Raw request body
- * @param {string} signature - X-ShegerPay-Signature header value
+ * @param {string} signature - X-ShegerPay-Signature-V2 header value
  * @param {string} secret - Your webhook secret
  * @returns {Promise<boolean>} Whether signature is valid
  */
 async function verifyWebhookSignature(payload, signature, secret) {
-    if (!signature || !secret) return false;
+    if (typeof signature !== 'string' || !signature || !secret) return false;
+    const v2 = /^t=(\d{1,12}),v1=([0-9a-f]{64})$/.exec(signature);
+    if (v2) {
+        if (Math.abs(Date.now() / 1000 - Number(v2[1])) > 300) return false;
+        return _timingSafeEqual(await _hmacSha256Hex(secret, `${v2[1]}.${payload}`), v2[2]);
+    }
     const expected = await _hmacSha256Hex(secret, payload);
     const provided = signature.startsWith('sha256=') ? signature.slice(7) : signature;
     return _timingSafeEqual(expected, provided);

@@ -1,112 +1,71 @@
 /**
- * === ShegerPay TypeScript SDK Examples ===
- * Verify Ethiopian bank payments with just a few lines of code
+ * ShegerPay for TypeScript: the main requests, one after the other.
+ *
+ * npm install @shegerpay/sdk
+ * Set SHEGERPAY_KEY to a test key (sk_test_...). Then no bank is asked.
+ * Example 5 needs a key with the webhook right.
  */
 
-import { ShegerPay } from '@shegerpay/sdk';
-import { readFileSync } from 'fs';
+import ShegerPay, { ShegerPayError, verifyWebhookSignature } from '@shegerpay/sdk';
 
-const client = new ShegerPay('sk_live_YOUR_API_KEY');
+const shegerpay = new ShegerPay(process.env.SHEGERPAY_KEY);
 
-// =====================================================
-// Example 1: Basic verify — amount is optional for lookup
-// =====================================================
-
-const result = await client.verify({ transactionId: 'FT26062K7WMY' });
-console.log(result.verified, result.status);
-
-// =====================================================
-// Example 2: With amount for stricter verification
-// =====================================================
-
-const strictResult = await client.verify({
+// 1. Check a receipt. Always send the amount: without it, a smaller payment also passes.
+const result = await shegerpay.verify({
+  provider: 'cbe',
   transactionId: 'FT26062K7WMY',
-  amount: 1000,
-  provider: 'cbe',
+  amount: 500,
 });
-console.log('Strict verify:', strictResult.verified, strictResult.amount);
+console.log(result.valid ? 'Deliver' : `Do not deliver: ${result.reason}`, result.referenceId);
 
-// =====================================================
-// Example 3: Image verification (receipt screenshot)
-// =====================================================
-
-const imageResult = await client.verifyImage({
-  screenshot: new Blob([readFileSync('receipt.jpg')]),
-  provider: 'cbe',
+// 2. Refuse a receipt that another person paid.
+const checked = await shegerpay.verify({
+  provider: 'telebirr',
+  transactionId: 'DHQ56AE0I7',
+  amount: 500,
+  expectedSenderName: 'Abebe Kebede',
 });
-console.log('Image verify:', imageResult.verified, imageResult.confidence);
+console.log(checked.valid, checked.senderNameMatch);
 
-// =====================================================
-// Example 4: Create payment link
-// =====================================================
-
-const link = await client.createPaymentLink({
-  title: 'Order #1234',
-  amount: 1500,
-  currency: 'ETB',
-  enableCbe: true,
-  enableTelebirr: true,
-});
-console.log('Payment link:', link.url);
-
-// =====================================================
-// Example 5: List & delete payment links
-// =====================================================
-
-const links = await client.listPaymentLinks();
-for (const l of links) {
-  console.log(l.id, l.url, l.status);
+// 3. Check a picture. A file path, a Buffer or a Blob.
+try {
+  const fromPicture = await shegerpay.verifyImage({ screenshot: 'receipt.jpg', amount: 500 });
+  console.log(fromPicture.valid, fromPicture.provider);
+} catch (error) {
+  if (!(error instanceof ShegerPayError)) throw error;
+  console.log(error.statusCode, error.errorCode, error.message);
 }
 
-await client.deletePaymentLink(link.id);
+// 4. Make a payment link, ask if it is paid, list the links, delete it.
+const link = await shegerpay.createPaymentLink({ title: 'Order 42', amount: 1500 });
+console.log('Send this to the customer:', link.paymentUrl);
 
-// =====================================================
-// Example 6: Webhook management
-// =====================================================
+const { status } = await shegerpay.getPaymentLinkStatus(link.shortCode);
+console.log(status);
 
-const webhook = await client.createWebhook({
-  url: 'https://your-site.com/webhooks/shegerpay',
-  events: ['payment.verified', 'payment.failed'],
+for (const one of await shegerpay.listPaymentLinks()) {
+  console.log(one.id, one.paymentUrl, one.status);
+}
+await shegerpay.deletePaymentLink(link.id);
+
+// 5. Add a webhook, send a test message, remove it.
+const webhook = await shegerpay.createWebhook({
+  url: 'https://example.com/webhooks/shegerpay',
+  events: ['payment.verified', 'link.paid'],
 });
+console.log('Save this secret, it is shown only once:', webhook.secret);
+await shegerpay.testWebhook(webhook.id, 'payment.verified');
+await shegerpay.deleteWebhook(webhook.id);
 
-const webhooks = await client.listWebhooks();
-await client.testWebhook(webhook.id);
-await client.deleteWebhook(webhook.id);
-
-// =====================================================
-// Example 7: Webhook signature verification
-// In your Express/Next.js webhook handler:
-// =====================================================
-
-// import { verifyWebhookSignature } from '@shegerpay/sdk';
-// import { IncomingMessage, ServerResponse } from 'http';
-// async function webhookHandler(req: IncomingMessage, res: ServerResponse) {
-//   const rawPayload = /* read raw body as string */;
-//   const isValid = await verifyWebhookSignature(
-//     rawPayload,
-//     req.headers['x-shegerpay-signature'] as string,
-//     'YOUR_WEBHOOK_SECRET'
-//   );
-//   if (!isValid) { res.writeHead(401); res.end(); return; }
-//   const event = JSON.parse(rawPayload);
-//   console.log('Event type:', event.type);
-//   res.writeHead(200); res.end('OK');
-// }
-
-// =====================================================
-// Example 8: List supported providers
-// =====================================================
-
-const providers = await client.getProviders();
-for (const p of providers) {
-  console.log(p.name, p.status); // e.g. "cbe" "active"
+// 6. In your webhook handler: check the signature with the body exactly as it came.
+export async function isFromShegerPay(rawBody: Buffer, headers: Record<string, string | string[] | undefined>) {
+  return verifyWebhookSignature(rawBody, headers['x-shegerpay-signature-v2'], process.env.SHEGERPAY_WEBHOOK_SECRET!);
 }
 
-// =====================================================
-// Example 9: Transaction history
-// =====================================================
-
-const history = await client.getHistory({ limit: 10 });
-for (const tx of history) {
-  console.log(tx.transactionId, tx.amount, tx.status);
+// 7. The banks, and your latest transactions.
+for (const bank of (await shegerpay.getProviders()).providers) {
+  console.log(bank.id, bank.name);
+}
+for (const one of await shegerpay.getHistory({ limit: 10 })) {
+  console.log(one.transaction_id, one.amount, one.status);
 }
